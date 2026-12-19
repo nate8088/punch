@@ -15,14 +15,41 @@ migrate = Migrate()
 log = logging.getLogger(__name__)
 
 
+# Values that appear in this public repo. A key that anyone can read lets
+# anyone forge a session cookie, so refuse to start with one.
+_KNOWN_BAD_SECRET_KEYS = {
+    "dev-key-change-me",
+    "change-this-to-a-long-random-string",
+}
+_MIN_SECRET_KEY_LENGTH = 32
+
+
+def _require_secret_key():
+    raw = os.environ.get("SECRET_KEY", "")
+    key = raw.strip()
+    if not key or key in _KNOWN_BAD_SECRET_KEYS or len(key) < _MIN_SECRET_KEY_LENGTH:
+        raise RuntimeError(
+            "SECRET_KEY is missing, too short, or still the example value. "
+            f"Set a random string of at least {_MIN_SECRET_KEY_LENGTH} characters in .env, e.g. the output of:\n"
+            "  python3 -c \"import secrets; print(secrets.token_hex(32))\""
+        )
+    return raw  # unchanged, so existing sessions stay valid
+
+
 def create_app():
     app = Flask(__name__)
 
-    app.config["SECRET_KEY"] = os.environ.get("SECRET_KEY", "dev-key-change-me")
+    app.config["SECRET_KEY"] = _require_secret_key()
     app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL")
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
     app.config["SQLALCHEMY_ENGINE_OPTIONS"] = {"pool_pre_ping": True}
     app.config["SCHEDULER_API_ENABLED"] = False
+
+    # No CSRF tokens anywhere in the app, so SameSite=Lax is what stops another
+    # site from submitting Punch forms with the user's cookies. Chrome defaults
+    # to Lax already; this makes it explicit for every browser.
+    app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
+    app.config["REMEMBER_COOKIE_SAMESITE"] = "Lax"
 
     db.init_app(app)
     login_manager.init_app(app)

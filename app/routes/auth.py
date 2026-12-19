@@ -3,8 +3,23 @@ from flask_login import login_user, logout_user, login_required, current_user
 from app import db
 from app.models import User
 from app.services.audit import log_event
+from urllib.parse import urlsplit
 
 auth_bp = Blueprint("auth", __name__)
+
+
+def _safe_next(target):
+    """Only allow redirects to paths on this site, never to another host."""
+    if not target:
+        return None
+    target = target.strip()
+    # Browsers treat "\\" like "/", so "/\\evil.com" is "//evil.com" in disguise.
+    if "\\" in target or not target.startswith("/") or target.startswith("//"):
+        return None
+    parts = urlsplit(target)
+    if parts.scheme or parts.netloc:
+        return None
+    return target
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -31,7 +46,7 @@ def login():
                 user_id=user.id,  # explicit because current_user wasn't set when log_event was called
             )
             db.session.commit()
-            next_page = request.args.get("next")
+            next_page = _safe_next(request.args.get("next"))
             return redirect(next_page or url_for("dashboard.index"))
         else:
             log_event(
