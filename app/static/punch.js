@@ -223,6 +223,39 @@ function initConfirmForms() {
   });
 }
 
+// ── CSV import preview ───────────────────────────────────────────────────────
+// Keeps the "N entries, X hours" summary and the select-all box in step with
+// the per-row checkboxes. Without JS the form still submits whatever is ticked.
+
+function initImportPreview() {
+  const form = document.querySelector("form[data-import-preview]");
+  if (!form) return;
+  const boxes = Array.from(form.querySelectorAll("input[name=include]"));
+  const all = form.querySelector("[data-import-all]");
+  const summary = form.querySelector("[data-import-summary]");
+  const submit = form.querySelector("button[type=submit]");
+
+  function update() {
+    const picked = boxes.filter(b => b.checked);
+    const minutes = picked.reduce((n, b) => n + parseInt(b.dataset.minutes, 10), 0);
+    const hours = Math.round(minutes / 15) / 4;
+    if (summary) summary.textContent =
+      `${picked.length} ${picked.length === 1 ? "entry" : "entries"}, ${hours}h`;
+    if (submit) submit.disabled = picked.length === 0;
+    if (all) {
+      all.checked = picked.length === boxes.length;
+      all.indeterminate = picked.length > 0 && picked.length < boxes.length;
+    }
+  }
+
+  boxes.forEach(b => b.addEventListener("change", update));
+  if (all) all.addEventListener("change", () => {
+    boxes.forEach(b => { b.checked = all.checked; });
+    update();
+  });
+  update();
+}
+
 // ── Init ─────────────────────────────────────────────────────────────────────
 
 document.addEventListener("DOMContentLoaded", () => {
@@ -232,4 +265,5 @@ document.addEventListener("DOMContentLoaded", () => {
   initConfirmForms();
   initTimeEntryForm();
   initLocalDisplays();
+  initImportPreview();
 });

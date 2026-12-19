@@ -17,6 +17,7 @@
   </div>
   <div class="btn-group">
     <a href="{{ url_for('time.new') }}?client_id={{ client.id }}" class="btn btn-secondary btn-sm">+ Entry</a>
+    <a href="{{ url_for('clients.import_hours', client_id=client.id) }}" class="btn btn-secondary btn-sm">Import CSV</a>
     <a href="{{ url_for('invoices.new_monthly', client_id=client.id) }}?year={{ year }}&month={{ month }}" class="btn btn-primary btn-sm">Invoice {{ month_name }}</a>
     <a href="{{ url_for('clients.edit', client_id=client.id) }}" class="btn btn-ghost btn-sm">Edit</a>
   </div>

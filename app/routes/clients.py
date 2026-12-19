@@ -1,10 +1,12 @@
-from flask import Blueprint, render_template, redirect, url_for, flash, request
+from flask import Blueprint, render_template, redirect, url_for, flash, request, Response
 from flask_login import login_required
 from app import db
 from app.models import Client, TimeEntry, Invoice
 from app.services.audit import log_event
-from datetime import datetime
+from app.services import csv_import
+from datetime import datetime, timedelta
 import calendar
+import json
 
 clients_bp = Blueprint("clients", __name__, url_prefix="/clients")
 
@@ -172,4 +174,103 @@ def detail(client_id):
         prev_year=prev_year,
         next_month=next_month,
         next_year=next_year,
+    )
+
+
+@clients_bp.route("/<int:client_id>/import", methods=["GET", "POST"])
+@login_required
+def import_hours(client_id):
+    """Upload a CSV of hours for this client and show a preview."""
+    client = db.get_or_404(Client, client_id)
+
+    if request.method == "POST":
+        upload = request.files.get("csv_file")
+        if not upload or not upload.filename:
+            flash("Choose a CSV file to upload.", "error")
+            return redirect(url_for("clients.import_hours", client_id=client.id))
+
+        data = upload.read(csv_import.MAX_BYTES + 1)
+        try:
+            rows, columns = csv_import.parse_csv(data)
+        except csv_import.CSVImportError as e:
+            flash(str(e), "error")
+            return redirect(url_for("clients.import_hours", client_id=client.id))
+
+        csv_import.annotate_rows(rows, client)
+        good = [r for r in rows if not r["errors"]]
+        return render_template(
+            "clients/import.html",
+            client=client,
+            rows=rows,
+            columns=columns,
+            filename=upload.filename,
+            payload=json.dumps(csv_import.rows_to_payload(rows)),
+            error_count=len(rows) - len(good),
+            selected_count=sum(1 for r in good if r["selected"]),
+            selected_hours=sum(r["minutes"] for r in good if r["selected"]) / 60,
+        )
+
+    return render_template("clients/import.html", client=client, rows=None)
+
+
+@clients_bp.route("/<int:client_id>/import/confirm", methods=["POST"])
+@login_required
+def import_hours_confirm(client_id):
+    client = db.get_or_404(Client, client_id)
+
+    try:
+        payload = json.loads(request.form.get("payload", "[]"))
+    except ValueError:
+        payload = []
+    wanted = set(request.form.getlist("include", type=int))
+    rows = [r for r in csv_import.rows_from_payload(payload) if r["line"] in wanted]
+
+    if not rows:
+        flash("Nothing selected, so nothing was imported.", "warning")
+        return redirect(url_for("clients.import_hours", client_id=client.id))
+
+    entries = []
+    for r in rows:
+        started_at = csv_import.started_at_for(r["date"])
+        entry = TimeEntry(
+            client_id=client.id,
+            started_at=started_at,
+            ended_at=started_at + timedelta(minutes=r["minutes"]),
+            duration_minutes=r["minutes"],
+            description=r["notes"],
+            is_billable=r["billable"],
+            imported_from=csv_import.IMPORT_SOURCE,
+        )
+        db.session.add(entry)
+        entries.append(entry)
+    db.session.flush()
+
+    total_hours = sum(r["minutes"] for r in rows) / 60
+    first = min(r["date"] for r in rows)
+    last = max(r["date"] for r in rows)
+    log_event(
+        "time_entry.imported",
+        f"Imported {len(entries)} entries ({total_hours:g}h) for {client.name} from CSV.",
+        entity_type="client",
+        entity_id=client.id,
+        meta={
+            "filename": request.form.get("filename", ""),
+            "entry_ids": [e.id for e in entries],
+            "date_range": [first.isoformat(), last.isoformat()],
+        },
+    )
+    db.session.commit()
+
+    flash(f"Imported {len(entries)} entries ({total_hours:g}h).", "success")
+    return redirect(url_for("clients.detail", client_id=client.id, year=last.year, month=last.month))
+
+
+@clients_bp.route("/<int:client_id>/import/template.csv")
+@login_required
+def import_template(client_id):
+    db.get_or_404(Client, client_id)
+    return Response(
+        csv_import.TEMPLATE_CSV,
+        mimetype="text/csv",
+        headers={"Content-Disposition": "attachment; filename=punch-hours-template.csv"},
     )

@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+{% block title %}Import hours — {{ client.name }} — Punch{% endblock %}
+{% block content %}
+
+<div class="page-header">
+  <div>
+    <div class="page-title">Import hours</div>
+    <div class="page-subtitle">{{ client.name }}</div>
+  </div>
+  <a href="{{ url_for('clients.detail', client_id=client.id) }}" class="btn btn-ghost btn-sm">← Back</a>
+</div>
+
+{% if rows is none %}
+
+<div class="card">
+  <form method="POST" enctype="multipart/form-data">
+    <div class="form-group">
+      <label>CSV file</label>
+      <input type="file" name="csv_file" accept=".csv,text/csv" required
+             style="color-scheme:dark;">
+      <div class="form-hint">
+        First row is headers. Needs <strong>Date</strong> and <strong>Hours</strong>;
+        <strong>Notes</strong> and <strong>Billable</strong> are optional.
+        Dates as 2026-12-01 or 12/01/2026. Hours as 2.5 or 2:30.
+        Each row is rounded up to the nearest 15 minutes.
+        A <strong>Client</strong> column is optional; rows naming a different client
+        start unticked, so a full Harvest export works too.
+        <a href="{{ url_for('clients.import_template', client_id=client.id) }}"
+           style="color:var(--accent);">Download a template</a>.
+      </div>
+    </div>
+    <div class="btn-group">
+      <button type="submit" class="btn btn-primary">Preview</button>
+      <a href="{{ url_for('clients.detail', client_id=client.id) }}" class="btn btn-secondary">Cancel</a>
+    </div>
+  </form>
+</div>
+
+{% else %}
+
+<form method="POST" action="{{ url_for('clients.import_hours_confirm', client_id=client.id) }}"
+      data-import-preview>
+  <input type="hidden" name="payload" value="{{ payload }}">
+  <input type="hidden" name="filename" value="{{ filename }}">
+
+  <div class="card">
+    <div class="text-sm">
+      <span class="mono">{{ filename }}</span> · {{ rows|length }} rows read
+      {% if error_count %} · <span class="text-danger">{{ error_count }} can't be imported</span>{% endif %}
+    </div>
+    <div class="form-hint">
+      Nothing is saved until you import. Unticked rows are skipped.
+      Entries are dated at noon UTC with no real start time.
+    </div>
+  </div>
+
+  <div class="card" style="padding:0;">
+    <div class="table-wrap">
+      <table>
+        <thead>
+          <tr>
+            <th style="width:2rem;"><input type="checkbox" data-import-all aria-label="Select all"></th>
+            <th>Line</th>
+            <th>Date</th>
+            <th>Hours</th>
+            <th>Notes</th>
+            <th>Billable</th>
+            <th>Issues</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for r in rows %}
+          <tr {% if r.errors %}style="opacity:0.55;"{% endif %}>
+            <td>
+              {% if not r.errors %}
+              <input type="checkbox" name="include" value="{{ r.line }}"
+                     data-minutes="{{ r.minutes }}" {% if r.selected %}checked{% endif %}>
+              {% endif %}
+            </td>
+            <td class="mono text-sm td-muted">{{ r.line }}</td>
+            <td class="mono text-sm" style="white-space:nowrap;">{% if r.date %}{{ r.date.strftime('%Y-%m-%d') }}{% else %}—{% endif %}</td>
+            <td class="mono">
+              {% if r.minutes %}
+                {{ '%g'|format(r.minutes / 60) }}
+                {% if r.raw_minutes != r.minutes %}
+                  <span class="text-muted text-sm">({{ '%g'|format((r.raw_minutes / 60)|round(2)) }})</span>
+                {% endif %}
+              {% else %}—{% endif %}
+            </td>
+            <td class="text-sm">{{ r.notes or '—' }}</td>
+            <td class="text-sm">{% if r.billable %}✓{% else %}<span class="text-muted">no</span>{% endif %}</td>
+            <td class="text-sm">
+              {% for e in r.errors %}<div class="text-danger">{{ e }}</div>{% endfor %}
+              {% for w in r.warnings %}<div style="color:var(--warning);">{{ w }}</div>{% endfor %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="btn-group" style="margin-top:1rem;">
+    <button type="submit" class="btn btn-primary">Import selected</button>
+    <span class="text-sm text-muted" data-import-summary>
+      {{ selected_count }} entries, {{ '%g'|format(selected_hours) }}h
+    </span>
+    <a href="{{ url_for('clients.import_hours', client_id=client.id) }}" class="btn btn-ghost btn-sm">Choose a different file</a>
+  </div>
+</form>
+
+{% endif %}
+
+{% endblock %}
